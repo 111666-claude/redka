@@ -128,7 +128,7 @@ func TestSMoveExec(t *testing.T) {
 		res, err := cmd.Run(conn, red)
 		be.Err(t, err, core.ErrKeyType)
 		be.Equal(t, res, nil)
-		be.Equal(t, conn.Out(), core.ErrKeyType.Error()+" (smove)")
+		be.Equal(t, conn.Out(), redis.ErrWrongType.Error()+" (smove)")
 
 		sone, _ := red.Set().Exists("src", "one")
 		be.Equal(t, sone, true)

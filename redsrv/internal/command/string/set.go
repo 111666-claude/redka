@@ -14,14 +14,15 @@ import (
 // https://redis.io/commands/set
 type Set struct {
 	redis.BaseCmd
-	key     string
-	value   []byte
-	ifNX    bool
-	ifXX    bool
-	get     bool
-	ttl     time.Duration
-	at      time.Time
-	keepTTL bool
+	key        string
+	value      []byte
+	ifNX       bool
+	ifXX       bool
+	get        bool
+	ttl        time.Duration
+	at         time.Time
+	keepTTL    bool
+	expirePast bool // the requested absolute expiration time is in the past
 }
 
 func ParseSet(b redis.BaseCmd) (Set, error) {
@@ -29,6 +30,7 @@ func ParseSet(b redis.BaseCmd) (Set, error) {
 
 	// Parse the command arguments.
 	var ttlSec, ttlMs, atSec, atMs int
+	var hasTTL, hasAT bool
 	err := parser.New(
 		parser.String(&cmd.key),
 		parser.Bytes(&cmd.value),
@@ -38,10 +40,10 @@ func ParseSet(b redis.BaseCmd) (Set, error) {
 		),
 		parser.Flag("get", &cmd.get),
 		parser.OneOf(
-			parser.Named("ex", parser.Int(&ttlSec)),
-			parser.Named("px", parser.Int(&ttlMs)),
-			parser.Named("exat", parser.Int(&atSec)),
-			parser.Named("pxat", parser.Int(&atMs)),
+			parser.NamedInt("ex", &ttlSec, &hasTTL),
+			parser.NamedInt("px", &ttlMs, &hasTTL),
+			parser.NamedInt("exat", &atSec, &hasAT),
+			parser.NamedInt("pxat", &atMs, &hasAT),
 			parser.Flag("keepttl", &cmd.keepTTL),
 		),
 	).Required(2).Run(cmd.Args())
@@ -49,24 +51,44 @@ func ParseSet(b redis.BaseCmd) (Set, error) {
 		return Set{}, err
 	}
 
-	// Set the expiration time.
-	if ttlSec > 0 {
-		cmd.ttl = time.Duration(ttlSec) * time.Second
-	} else if ttlMs > 0 {
-		cmd.ttl = time.Duration(ttlMs) * time.Millisecond
-	} else if atSec > 0 {
-		cmd.at = time.Unix(int64(atSec), 0)
-	} else if atMs > 0 {
-		cmd.at = time.Unix(0, int64(atMs)*int64(time.Millisecond))
+	// Set the relative expiration time. A non-positive TTL is invalid,
+	// matching Redis and keeping the value from ever being observable.
+	if hasTTL {
+		switch {
+		case ttlSec != 0:
+			cmd.ttl = time.Duration(ttlSec) * time.Second
+		case ttlMs != 0:
+			cmd.ttl = time.Duration(ttlMs) * time.Millisecond
+		}
+		if cmd.ttl <= 0 {
+			return Set{}, redis.ErrInvalidExpireTime
+		}
 	}
-	if cmd.ttl < 0 {
-		return Set{}, redis.ErrInvalidExpireTime
+
+	// Set the absolute expiration time. A timestamp in the past marks
+	// the key for immediate deletion (see Set.runExpired).
+	if hasAT {
+		switch {
+		case atSec != 0:
+			cmd.at = time.Unix(int64(atSec), 0)
+		case atMs != 0:
+			cmd.at = time.Unix(0, int64(atMs)*int64(time.Millisecond))
+		}
+		cmd.expirePast = !cmd.at.After(time.Now())
 	}
 
 	return cmd, nil
 }
 
 func (cmd Set) Run(w redis.Writer, red redis.Redka) (any, error) {
+	// An absolute expiration time in the past deletes the key immediately,
+	// so the value never becomes observable with the requested expiration.
+	// This matches Redis and the embedded API, where a key with an already
+	// elapsed expiration time reads as absent.
+	if cmd.expirePast {
+		return cmd.runExpired(w, red)
+	}
+
 	if !cmd.ifNX && !cmd.ifXX && !cmd.get && !cmd.keepTTL && cmd.at.IsZero() {
 		// Simple SET without additional options (except ttl).
 		err := red.Str().SetExpire(cmd.key, cmd.value, cmd.ttl)
@@ -129,4 +151,55 @@ func (cmd Set) Run(w redis.Writer, red redis.Redka) (any, error) {
 		w.WriteString("OK")
 		return true, nil
 	}
+}
+
+// runExpired handles SET with an absolute expiration time in the past.
+// The key is deleted instead of being created or updated, so no value
+// is ever published with an elapsed expiration.
+func (cmd Set) runExpired(w redis.Writer, red redis.Redka) (any, error) {
+	// With NX or XX, do not create or overwrite the key.
+	if cmd.ifNX || cmd.ifXX {
+		if cmd.get {
+			// Report the previous value if the key is a string.
+			prev, err := red.Str().Get(cmd.key)
+			if err == core.ErrNotFound {
+				w.WriteNull()
+				return core.Value(nil), nil
+			}
+			if err != nil {
+				w.WriteError(cmd.Error(err))
+				return nil, err
+			}
+			w.WriteBulk(prev)
+			return prev, nil
+		}
+		w.WriteNull()
+		return false, nil
+	}
+
+	if cmd.get {
+		// Read the previous value before deleting, like Redis does.
+		prev, err := red.Str().Get(cmd.key)
+		if err != nil && err != core.ErrNotFound {
+			w.WriteError(cmd.Error(err))
+			return nil, err
+		}
+		if _, err := red.Key().Delete(cmd.key); err != nil {
+			w.WriteError(cmd.Error(err))
+			return nil, err
+		}
+		if err == core.ErrNotFound {
+			w.WriteNull()
+			return core.Value(nil), nil
+		}
+		w.WriteBulk(prev)
+		return prev, nil
+	}
+
+	if _, err := red.Key().Delete(cmd.key); err != nil {
+		w.WriteError(cmd.Error(err))
+		return nil, err
+	}
+	w.WriteString("OK")
+	return true, nil
 }

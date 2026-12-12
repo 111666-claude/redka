@@ -39,6 +39,16 @@ func TestSetEXParse(t *testing.T) {
 			want: SetEX{key: "name", value: []byte("alice"), ttl: 60 * 1000 * time.Millisecond},
 			err:  nil,
 		},
+		{
+			cmd:  "setex name 0 alice",
+			want: SetEX{},
+			err:  redis.ErrInvalidExpireTime,
+		},
+		{
+			cmd:  "setex name -5 alice",
+			want: SetEX{},
+			err:  redis.ErrInvalidExpireTime,
+		},
 	}
 
 	parse := func(b redis.BaseCmd) (SetEX, error) {

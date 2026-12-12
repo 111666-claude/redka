@@ -29,6 +29,10 @@ func ParseSetEX(b redis.BaseCmd, multi int) (SetEX, error) {
 	if err != nil {
 		return SetEX{}, err
 	}
+	if ttl <= 0 {
+		// Redis rejects zero and negative expiration times.
+		return SetEX{}, redis.ErrInvalidExpireTime
+	}
 	cmd.ttl = time.Duration(multi*ttl) * time.Millisecond
 	return cmd, nil
 }

@@ -199,6 +199,28 @@ func Named(name string, parsers ...ParserFunc) ParserFunc {
 	}
 }
 
+// NamedInt parses a named integer argument, e.g. "ex 10" or "ex 0".
+// Unlike Named combined with Int, it records whether the option was
+// present even when its value is zero, so callers can distinguish
+// "not given" from "given with a zero value".
+func NamedInt(name string, dest *int, seen *bool) ParserFunc {
+	return func(args [][]byte) (bool, [][]byte, error) {
+		if len(args) < 2 {
+			return false, args, nil
+		}
+		if !strings.EqualFold(string(args[0]), name) {
+			return false, args, nil
+		}
+		val, err := strconv.Atoi(string(args[1]))
+		if err != nil {
+			return true, args[1:], ErrInvalidInt
+		}
+		*dest = val
+		*seen = true
+		return true, args[2:], nil
+	}
+}
+
 // OneOf parses the arguments with one of the given parsers.
 // Returns an error if more than one parser fires.
 func OneOf(parsers ...ParserFunc) ParserFunc {

@@ -56,6 +56,7 @@ const (
 var (
 	ErrKeyType   = core.ErrKeyType   // key type mismatch
 	ErrNotFound  = core.ErrNotFound  // key or element not found
+	ErrReadOnly  = core.ErrReadOnly  // database is opened in read-only mode
 	ErrValueType = core.ErrValueType // invalid value type
 )
 

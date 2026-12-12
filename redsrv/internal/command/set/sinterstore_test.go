@@ -157,7 +157,7 @@ func TestSInterStoreExec(t *testing.T) {
 		res, err := cmd.Run(conn, red)
 		be.Err(t, err, core.ErrKeyType)
 		be.Equal(t, res, nil)
-		be.Equal(t, conn.Out(), core.ErrKeyType.Error()+" (sinterstore)")
+		be.Equal(t, conn.Out(), redis.ErrWrongType.Error()+" (sinterstore)")
 
 		sval, _ := red.Str().Get("dest")
 		be.Equal(t, sval, core.Value("old"))

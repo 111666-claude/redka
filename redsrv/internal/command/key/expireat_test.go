@@ -153,4 +153,15 @@ func TestExpireAtExec(t *testing.T) {
 		key, _ := red.Key().Get("age")
 		be.Equal(t, key.Exists(), false)
 	})
+
+	t.Run("past on missing key", func(t *testing.T) {
+		red := getRedka(t)
+
+		cmd := redis.MustParse(parse, "expireat age 0")
+		conn := redis.NewFakeConn()
+		res, err := cmd.Run(conn, red)
+		be.Err(t, err, nil)
+		be.Equal(t, res, false)
+		be.Equal(t, conn.Out(), "0")
+	})
 }

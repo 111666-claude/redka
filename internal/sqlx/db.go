@@ -26,10 +26,11 @@ type Options struct {
 // DB is a database handle.
 // Has separate connection pools for read-write and read-only operations.
 type DB struct {
-	Dialect Dialect       // database dialect
-	RW      *sql.DB       // read-write handle
-	RO      *sql.DB       // read-only handle
-	Timeout time.Duration // transaction timeout
+	Dialect  Dialect       // database dialect
+	RW       *sql.DB       // read-write handle
+	RO       *sql.DB       // read-only handle
+	Timeout  time.Duration // transaction timeout
+	ReadOnly bool          // whether the database is opened in read-only mode
 }
 
 // Open creates a new database handle.

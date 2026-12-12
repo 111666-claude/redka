@@ -30,7 +30,10 @@ func parse(next redcon.HandlerFunc) redcon.HandlerFunc {
 	return func(conn redcon.Conn, cmd redcon.Command) {
 		pcmd, err := command.Parse(cmd.Args)
 		if err != nil {
-			conn.WriteError(pcmd.Error(err))
+			// The parsed command may be a zero value, so build the
+			// error from the actual command name sent by the client.
+			base := redis.NewBaseCmd(cmd.Args)
+			conn.WriteError(base.Error(err))
 			return
 		}
 		state := getState(conn)
@@ -52,7 +55,6 @@ func multi(next redcon.HandlerFunc) redcon.HandlerFunc {
 				conn.WriteError(redis.ErrNestedMulti.Error())
 			case "exec":
 				state.pop()
-				conn.WriteArray(len(state.cmds))
 				next(conn, cmd)
 				state.inMulti = false
 			case "discard":
@@ -95,11 +97,23 @@ func handle(db *redka.DB) redcon.HandlerFunc {
 }
 
 // handleMulti processes a batch of commands in a transaction.
+//
+// All command replies are buffered while the transaction runs. If every
+// command succeeds, the transaction commits and the buffered replies are
+// sent inside a single array. If any command fails, the transaction is
+// rolled back, the buffer is discarded and the client receives a single
+// error reply, so no partially written value is ever observable and the
+// connection stays in sync with the client.
 func handleMulti(conn redcon.Conn, state *connState, db *redka.DB) {
+	buf := newBufferedConn(conn)
+	// Track the command that fails, so the error reply uses its name
+	// and Redis error category (see redis.BaseCmd.Error).
+	var failed redis.Cmd
 	err := db.Update(func(tx *redka.Tx) error {
 		for _, pcmd := range state.cmds {
-			_, err := pcmd.Run(conn, redis.RedkaTx(tx))
+			_, err := pcmd.Run(buf, redis.RedkaTx(tx))
 			if err != nil {
+				failed = pcmd
 				db.Log().Warn("run multi command", "client", conn.RemoteAddr(),
 					"name", pcmd.Name(), "err", err)
 				return err
@@ -108,8 +122,22 @@ func handleMulti(conn redcon.Conn, state *connState, db *redka.DB) {
 		return nil
 	})
 	if err != nil {
+		// Rolled back: drop every reply produced inside the transaction
+		// and report the failure as a single error.
+		buf.discard()
+		if failed != nil {
+			conn.WriteError(failed.Error(err))
+		} else {
+			// The transaction itself failed to start (e.g. the database
+			// is read-only), so no command name is available.
+			conn.WriteError(err.Error())
+		}
 		db.Log().Warn("run multi", "client", conn.RemoteAddr(), "err", err)
+		return
 	}
+	// Committed: send the array header followed by the buffered replies.
+	conn.WriteArray(len(state.cmds))
+	buf.flush()
 }
 
 // handleSingle processes a single command.

@@ -34,6 +34,20 @@ func ParseExpire(b redis.BaseCmd, multi int) (Expire, error) {
 }
 
 func (cmd Expire) Run(w redis.Writer, red redis.Redka) (any, error) {
+	// A non-positive TTL is already in the past, so delete the key
+	// instead of leaving it with an unreachable expiration time.
+	// This matches Redis and the behavior of the embedded API, where
+	// Expire with a non-positive duration expires the key immediately.
+	if cmd.ttl <= 0 {
+		n, err := red.Key().Delete(cmd.key)
+		if err != nil {
+			w.WriteError(cmd.Error(err))
+			return nil, err
+		}
+		w.WriteInt(n)
+		return n > 0, nil
+	}
+
 	err := red.Key().Expire(cmd.key, cmd.ttl)
 	if err != nil && err != core.ErrNotFound {
 		w.WriteError(cmd.Error(err))

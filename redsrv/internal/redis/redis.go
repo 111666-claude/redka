@@ -22,9 +22,11 @@ var (
 	ErrNotFound          = errors.New("ERR no such key")
 	ErrNotInMulti        = errors.New("ERR EXEC without MULTI")
 	ErrOutOfRange        = errors.New("ERR index out of range")
+	ErrReadOnly          = errors.New("READONLY You can't write against a read only replica")
 	ErrSyntaxError       = errors.New("ERR syntax error")
 	ErrUnknownCmd        = errors.New("ERR unknown command")
 	ErrUnknownSubcmd     = errors.New("ERR unknown subcommand")
+	ErrWrongType         = errors.New("WRONGTYPE Operation against a key holding the wrong kind of value")
 )
 
 // Writer is an interface to write responses to the client.
@@ -74,11 +76,29 @@ func NewBaseCmd(args [][]byte) BaseCmd {
 
 // Error translates a domain error to a command error.
 func (cmd BaseCmd) Error(err error) string {
-	switch err {
-	case core.ErrNotFound:
+	switch {
+	case errors.Is(err, core.ErrNotFound):
 		err = ErrNotFound
+	case errors.Is(err, core.ErrKeyType):
+		err = ErrWrongType
+	case errors.Is(err, core.ErrReadOnly):
+		err = ErrReadOnly
+	case errors.Is(err, core.ErrValueType):
+		err = cmd.valueError()
 	}
 	return fmt.Sprintf("%s (%s)", err, cmd.Name())
+}
+
+// valueError maps a core.ErrValueType to the Redis error expected
+// for the command: integer operations require an integer, while
+// float operations require a valid float.
+func (cmd BaseCmd) valueError() error {
+	switch cmd.name {
+	case "incrbyfloat", "hincrbyfloat":
+		return ErrInvalidFloat
+	default:
+		return ErrInvalidInt
+	}
 }
 
 // Name returns the command name.

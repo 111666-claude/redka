@@ -77,3 +77,69 @@ func TestFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestNamedInt(t *testing.T) {
+	t.Run("parses value and records presence", func(t *testing.T) {
+		var dest int
+		var seen bool
+		parser := NamedInt("ex", &dest, &seen)
+		match, rest, err := parser([][]byte{[]byte("ex"), []byte("10"), []byte("nx")})
+		be.Err(t, err, nil)
+		be.Equal(t, match, true)
+		be.Equal(t, dest, 10)
+		be.Equal(t, seen, true)
+		be.Equal(t, rest, [][]byte{[]byte("nx")})
+	})
+
+	t.Run("zero value still records presence", func(t *testing.T) {
+		var dest int
+		var seen bool
+		parser := NamedInt("ex", &dest, &seen)
+		match, _, err := parser([][]byte{[]byte("ex"), []byte("0")})
+		be.Err(t, err, nil)
+		be.Equal(t, match, true)
+		be.Equal(t, dest, 0)
+		be.Equal(t, seen, true)
+	})
+
+	t.Run("case insensitive name", func(t *testing.T) {
+		var dest int
+		var seen bool
+		parser := NamedInt("ex", &dest, &seen)
+		match, _, err := parser([][]byte{[]byte("EX"), []byte("5")})
+		be.Err(t, err, nil)
+		be.Equal(t, match, true)
+		be.Equal(t, dest, 5)
+	})
+
+	t.Run("does not match other names", func(t *testing.T) {
+		var dest int
+		var seen bool
+		parser := NamedInt("ex", &dest, &seen)
+		match, rest, err := parser([][]byte{[]byte("px"), []byte("5")})
+		be.Err(t, err, nil)
+		be.Equal(t, match, false)
+		be.Equal(t, seen, false)
+		be.Equal(t, rest, [][]byte{[]byte("px"), []byte("5")})
+	})
+
+	t.Run("invalid integer", func(t *testing.T) {
+		var dest int
+		var seen bool
+		parser := NamedInt("ex", &dest, &seen)
+		match, _, err := parser([][]byte{[]byte("ex"), []byte("nope")})
+		be.Equal(t, err, ErrInvalidInt)
+		be.Equal(t, match, true)
+		be.Equal(t, seen, false)
+	})
+
+	t.Run("missing value", func(t *testing.T) {
+		var dest int
+		var seen bool
+		parser := NamedInt("ex", &dest, &seen)
+		match, rest, err := parser([][]byte{[]byte("ex")})
+		be.Err(t, err, nil)
+		be.Equal(t, match, false)
+		be.Equal(t, rest, [][]byte{[]byte("ex")})
+	})
+}

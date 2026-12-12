@@ -3,6 +3,9 @@ package sqlx
 import (
 	"context"
 	"database/sql"
+	"strings"
+
+	"github.com/nalgeon/redka/internal/core"
 )
 
 // Transactor is a domain transaction manager.
@@ -52,7 +55,7 @@ func (t *Transactor[T]) execTx(ctx context.Context, writable bool, f func(tx T) 
 	}
 
 	if err != nil {
-		return err
+		return t.wrapError(err, writable)
 	}
 	defer func() { _ = sqlTx.Rollback() }()
 
@@ -61,7 +64,52 @@ func (t *Transactor[T]) execTx(ctx context.Context, writable bool, f func(tx T) 
 	tx := t.newTx(t.db.Dialect, sqlTx)
 	err = f(tx)
 	if err != nil {
-		return err
+		return t.wrapError(err, writable)
 	}
-	return sqlTx.Commit()
+	return t.wrapError(sqlTx.Commit(), writable)
+}
+
+// wrapError maps read-only failures of the underlying SQL engine to
+// core.ErrReadOnly, so all public entries report the same error category.
+// The original driver error message is preserved and remains reachable
+// with errors.Is.
+func (t *Transactor[T]) wrapError(err error, writable bool) error {
+	if err == nil {
+		return nil
+	}
+	if writable && isReadOnlyError(t.db, err) {
+		return &readOnlyError{cause: err}
+	}
+	return err
+}
+
+// readOnlyError marks a write attempt on a read-only database.
+// It keeps the original engine error message but is recognized as
+// core.ErrReadOnly by errors.Is.
+type readOnlyError struct {
+	cause error
+}
+
+func (e *readOnlyError) Error() string {
+	return e.cause.Error()
+}
+
+func (e *readOnlyError) Unwrap() []error {
+	return []error{core.ErrReadOnly, e.cause}
+}
+
+// isReadOnlyError reports whether the error is caused by writing
+// to a read-only database or transaction.
+func isReadOnlyError(db *DB, err error) bool {
+	msg := strings.ToLower(err.Error())
+	switch db.Dialect {
+	case DialectSqlite:
+		return strings.Contains(msg, "readonly database") ||
+			strings.Contains(msg, "read-only database")
+	case DialectPostgres:
+		return strings.Contains(msg, "read-only transaction") ||
+			strings.Contains(msg, "read only sql transaction")
+	default:
+		return false
+	}
 }

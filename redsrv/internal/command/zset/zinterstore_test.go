@@ -243,6 +243,6 @@ func TestZInterStoreExec(t *testing.T) {
 		res, err := cmd.Run(conn, red)
 		be.Err(t, err, core.ErrKeyType)
 		be.Equal(t, res, nil)
-		be.Equal(t, conn.Out(), core.ErrKeyType.Error()+" (zinterstore)")
+		be.Equal(t, conn.Out(), redis.ErrWrongType.Error()+" (zinterstore)")
 	})
 }

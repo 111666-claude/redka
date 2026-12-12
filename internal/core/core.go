@@ -25,6 +25,7 @@ var (
 	ErrKeyType    = errors.New("key type mismatch") // the key already exists with a different type
 	ErrNotAllowed = errors.New("operation not allowed")
 	ErrNotFound   = errors.New("key or elem not found")
+	ErrReadOnly   = errors.New("read-only database")
 	ErrValueType  = errors.New("invalid value type")
 )
 

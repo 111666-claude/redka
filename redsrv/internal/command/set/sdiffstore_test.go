@@ -174,7 +174,7 @@ func TestSDiffStoreExec(t *testing.T) {
 		res, err := cmd.Run(conn, red)
 		be.Err(t, err, core.ErrKeyType)
 		be.Equal(t, res, nil)
-		be.Equal(t, conn.Out(), core.ErrKeyType.Error()+" (sdiffstore)")
+		be.Equal(t, conn.Out(), redis.ErrWrongType.Error()+" (sdiffstore)")
 
 		sval, _ := red.Str().Get("dest")
 		be.Equal(t, sval, core.Value("old"))

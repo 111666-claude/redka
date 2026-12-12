@@ -1,6 +1,7 @@
 package string
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -52,8 +53,18 @@ func TestSetParse(t *testing.T) {
 		},
 		{
 			cmd:  "set name alice ex 0",
-			want: Set{key: "name", value: []byte("alice"), ttl: 0},
-			err:  nil,
+			want: Set{},
+			err:  redis.ErrInvalidExpireTime,
+		},
+		{
+			cmd:  "set name alice ex -1",
+			want: Set{},
+			err:  redis.ErrInvalidExpireTime,
+		},
+		{
+			cmd:  "set name alice px 0",
+			want: Set{},
+			err:  redis.ErrInvalidExpireTime,
 		},
 		{
 			cmd:  "set name alice px 10",
@@ -207,4 +218,87 @@ func TestSetExec(t *testing.T) {
 			be.Equal(t, conn.Out(), test.out)
 		})
 	}
+}
+
+// TestSetExecInvalidExpire verifies that a non-positive relative TTL
+// is rejected and never publishes a value.
+func TestSetExecInvalidExpire(t *testing.T) {
+	red := getRedka(t)
+	for _, raw := range []string{
+		"set name alice ex 0",
+		"set name alice ex -1",
+		"set name alice px 0",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			_, err := redis.Parse(ParseSet, raw)
+			be.Equal(t, err, redis.ErrInvalidExpireTime)
+
+			// The value was never published.
+			_, err = red.Str().Get("name")
+			be.Equal(t, err, core.ErrNotFound)
+		})
+	}
+}
+
+// TestSetExecPastExpireAt verifies that an absolute expiration time in
+// the past deletes the key instead of publishing an expired value.
+func TestSetExecPastExpireAt(t *testing.T) {
+	red := getRedka(t)
+	past := time.Now().Add(-time.Hour).Unix()
+
+	t.Run("create with past exat", func(t *testing.T) {
+		conn := redis.NewFakeConn()
+		cmd := redis.MustParse(ParseSet,
+			fmt.Sprintf("set name alice exat %d", past))
+		res, err := cmd.Run(conn, red)
+		be.Err(t, err, nil)
+		be.Equal(t, res, true)
+		be.Equal(t, conn.Out(), "OK")
+
+		_, err = red.Str().Get("name")
+		be.Equal(t, err, core.ErrNotFound)
+	})
+
+	t.Run("overwrite with past exat", func(t *testing.T) {
+		_ = red.Str().Set("name", "bob")
+		conn := redis.NewFakeConn()
+		cmd := redis.MustParse(ParseSet,
+			fmt.Sprintf("set name alice exat %d", past))
+		_, err := cmd.Run(conn, red)
+		be.Err(t, err, nil)
+
+		_, err = red.Str().Get("name")
+		be.Equal(t, err, core.ErrNotFound)
+	})
+
+	t.Run("nx with past exat does nothing", func(t *testing.T) {
+		conn := redis.NewFakeConn()
+		cmd := redis.MustParse(ParseSet,
+			fmt.Sprintf("set nxkey v nx exat %d", past))
+		res, err := cmd.Run(conn, red)
+		be.Err(t, err, nil)
+		be.Equal(t, res, false)
+		be.Equal(t, conn.Out(), "(nil)")
+
+		_, err = red.Str().Get("nxkey")
+		be.Equal(t, err, core.ErrNotFound)
+	})
+}
+
+// TestSetExecWrongType verifies the Redis-compatible WRONGTYPE category.
+func TestSetExecWrongType(t *testing.T) {
+	red := getRedka(t)
+	_, _ = red.Hash().Set("name", "field", "alice")
+
+	conn := redis.NewFakeConn()
+	cmd := redis.MustParse(ParseSet, "set name bob")
+	res, err := cmd.Run(conn, red)
+	be.Err(t, err, core.ErrKeyType)
+	be.Equal(t, res, nil)
+	be.Equal(t, conn.Out(), redis.ErrWrongType.Error()+" (set)")
+
+	// The original hash value is untouched after the failure.
+	val, err := red.Hash().Get("name", "field")
+	be.Err(t, err, nil)
+	be.Equal(t, val.String(), "alice")
 }

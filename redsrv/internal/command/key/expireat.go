@@ -34,6 +34,18 @@ func ParseExpireAt(b redis.BaseCmd, multi int) (ExpireAt, error) {
 }
 
 func (cmd ExpireAt) Run(w redis.Writer, red redis.Redka) (any, error) {
+	// An expiration time in the past deletes the key immediately,
+	// matching Redis and the embedded ExpireAt semantics.
+	if !cmd.at.After(time.Now()) {
+		n, err := red.Key().Delete(cmd.key)
+		if err != nil {
+			w.WriteError(cmd.Error(err))
+			return nil, err
+		}
+		w.WriteInt(n)
+		return n > 0, nil
+	}
+
 	err := red.Key().ExpireAt(cmd.key, cmd.at)
 	if err != nil && err != core.ErrNotFound {
 		w.WriteError(cmd.Error(err))

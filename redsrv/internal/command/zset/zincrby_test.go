@@ -116,6 +116,6 @@ func TestZIncrByExec(t *testing.T) {
 		res, err := cmd.Run(conn, red)
 		be.Err(t, err, core.ErrKeyType)
 		be.Equal(t, res, nil)
-		be.Equal(t, conn.Out(), core.ErrKeyType.Error()+" (zincrby)")
+		be.Equal(t, conn.Out(), redis.ErrWrongType.Error()+" (zincrby)")
 	})
 }
