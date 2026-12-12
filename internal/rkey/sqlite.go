@@ -10,6 +10,13 @@ var sqlite = queries{
 	delete from rkey
 	where key in (:keys) and (etime is null or etime > ?)`,
 
+	// deleteExpiredRow removes a single key once its time-to-live has
+	// passed. Writes call this before upserting so an expired row and
+	// its values never conflict with or leak into the new value.
+	deleteExpiredRow: `
+	delete from rkey
+	where key = $1 and etime is not null and etime <= $2`,
+
 	deleteAll: `
 	delete from rkey;
 	vacuum;

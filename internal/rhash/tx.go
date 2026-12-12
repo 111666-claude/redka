@@ -14,18 +14,19 @@ const scanPageSize = 10
 
 // SQL queries for the hash repository.
 type queries struct {
-	count   string
-	delete1 string
-	delete2 string
-	fields  string
-	get     string
-	getMany string
-	items   string
-	len     string
-	scan    string
-	set1    string
-	set2    string
-	values  string
+	count            string
+	deleteExpiredRow string
+	delete1          string
+	delete2          string
+	fields           string
+	get              string
+	getMany          string
+	items            string
+	len              string
+	scan             string
+	set1             string
+	set2             string
+	values           string
 }
 
 // Tx is a hash repository transaction.
@@ -420,6 +421,12 @@ func (tx *Tx) count(key string, fields ...string) (int, error) {
 
 // set creates or updates the value of a field in a hash.
 func (tx *Tx) set(key string, field string, value any) error {
+	// An expired hash must be removed together with its fields before
+	// the new entry is inserted, otherwise stale fields would reappear.
+	if err := tx.purgeExpired(key); err != nil {
+		return err
+	}
+
 	valueb, err := core.ToBytes(value)
 	if err != nil {
 		return err
@@ -431,6 +438,13 @@ func (tx *Tx) set(key string, field string, value any) error {
 		return tx.dialect.TypedError(err)
 	}
 	_, err = tx.tx.Exec(tx.sql.set2, keyID, field, valueb)
+	return err
+}
+
+// purgeExpired physically removes an expired hash key and its fields.
+// Does nothing for live, non-expiring or non-existing keys.
+func (tx *Tx) purgeExpired(key string) error {
+	_, err := tx.tx.Exec(tx.sql.deleteExpiredRow, key, time.Now().UnixMilli())
 	return err
 }
 

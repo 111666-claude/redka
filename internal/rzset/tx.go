@@ -15,27 +15,28 @@ const scanPageSize = 10
 
 // SQL queries for the sorted set repository.
 type queries struct {
-	add1        string
-	add2        string
-	count       string
-	countScore  string
-	delete1     string
-	delete2     string
-	deleteAll1  string
-	deleteAll2  string
-	deleteRank  string
-	deleteScore string
-	getRank     string
-	getScore    string
-	incr        string
-	inter       string
-	interStore  string
-	len         string
-	rangeRank   string
-	rangeScore  string
-	scan        string
-	union       string
-	unionStore  string
+	add1             string
+	add2             string
+	count            string
+	countScore       string
+	deleteExpiredRow string
+	delete1          string
+	delete2          string
+	deleteAll1       string
+	deleteAll2       string
+	deleteRank       string
+	deleteScore      string
+	getRank          string
+	getScore         string
+	incr             string
+	inter            string
+	interStore       string
+	len              string
+	rangeRank        string
+	rangeScore       string
+	scan             string
+	union            string
+	unionStore       string
 }
 
 // Tx is a sorted set repository transaction.
@@ -322,6 +323,12 @@ func (tx *Tx) UnionWith(keys ...string) UnionCmd {
 
 // add adds or updates the element in a set.
 func (tx *Tx) add(key string, elem any, score float64) error {
+	// An expired sorted set must be removed together with its members
+	// before the new entry is inserted, otherwise stale members reappear.
+	if err := tx.purgeExpired(key); err != nil {
+		return err
+	}
+
 	elemb, err := core.ToBytes(elem)
 	if err != nil {
 		return err
@@ -334,6 +341,13 @@ func (tx *Tx) add(key string, elem any, score float64) error {
 		return tx.dialect.TypedError(err)
 	}
 	_, err = tx.tx.Exec(tx.sql.add2, keyID, elemb, score)
+	return err
+}
+
+// purgeExpired physically removes an expired sorted set key and its members.
+// Does nothing for live, non-expiring or non-existing keys.
+func (tx *Tx) purgeExpired(key string) error {
+	_, err := tx.tx.Exec(tx.sql.deleteExpiredRow, key, time.Now().UnixMilli())
 	return err
 }
 

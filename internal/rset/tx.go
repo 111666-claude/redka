@@ -15,26 +15,27 @@ const scanPageSize = 10
 
 // SQL queries for the set repository.
 type queries struct {
-	add1       string
-	add2       string
-	clone      string
-	delete1    string
-	delete2    string
-	deleteKey1 string
-	deleteKey2 string
-	diff       string
-	diffStore  string
-	exists     string
-	inter      string
-	interStore string
-	items      string
-	len        string
-	pop1       string
-	pop2       string
-	random     string
-	scan       string
-	union      string
-	unionStore string
+	add1             string
+	add2             string
+	clone            string
+	deleteExpiredRow string
+	delete1          string
+	delete2          string
+	deleteKey1       string
+	deleteKey2       string
+	diff             string
+	diffStore        string
+	exists           string
+	inter            string
+	interStore       string
+	items            string
+	len              string
+	pop1             string
+	pop2             string
+	random           string
+	scan             string
+	union            string
+	unionStore       string
 }
 
 // Tx is a set repository transaction.
@@ -59,6 +60,12 @@ func (tx *Tx) Add(key string, elems ...any) (int, error) {
 	// Check the types of the elements.
 	elembs, err := core.ToBytesMany(elems...)
 	if err != nil {
+		return 0, err
+	}
+
+	// An expired set must be removed together with its members before
+	// the new entry is inserted, otherwise stale members would reappear.
+	if err := tx.purgeExpired(key); err != nil {
 		return 0, err
 	}
 
@@ -434,8 +441,14 @@ func (tx *Tx) UnionStore(dest string, keys ...string) (int, error) {
 }
 
 // deleteKey deletes set elements and resets the key metadata.
+// Also removes the row when it is expired, so a stale destination key
+// cannot block the new key or bring back its old members.
 func (tx *Tx) deleteKey(key string, now int64) error {
-	_, err := tx.tx.Exec(tx.sql.deleteKey1, key, now)
+	err := tx.purgeExpired(key)
+	if err != nil {
+		return err
+	}
+	_, err = tx.tx.Exec(tx.sql.deleteKey1, key, now)
 	if err != nil {
 		return err
 	}
@@ -451,6 +464,13 @@ func (tx *Tx) createKey(key string, now int64) (int, error) {
 		return 0, tx.dialect.TypedError(err)
 	}
 	return keyID, nil
+}
+
+// purgeExpired physically removes an expired set key and its members.
+// Does nothing for live, non-expiring or non-existing keys.
+func (tx *Tx) purgeExpired(key string) error {
+	_, err := tx.tx.Exec(tx.sql.deleteExpiredRow, key, time.Now().UnixMilli())
+	return err
 }
 
 // store executes a set operation and stores the result.

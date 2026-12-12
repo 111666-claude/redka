@@ -4,6 +4,7 @@ package rstring
 var postgres queries
 
 func init() {
+	postgres.deleteExpiredRow = sqlite.deleteExpiredRow
 	postgres.get = sqlite.get
 	postgres.getMany = sqlite.getMany
 	postgres.set1 = sqlite.set1

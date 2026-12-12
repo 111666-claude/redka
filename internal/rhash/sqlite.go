@@ -7,6 +7,10 @@ var sqlite = queries{
 	from rhash join rkey on kid = rkey.id and type = 4
 	where key = ? and (etime is null or etime > ?) and field in (:fields)`,
 
+	deleteExpiredRow: `
+	delete from rkey
+	where key = $1 and etime is not null and etime <= $2`,
+
 	delete1: `
 	delete from rhash
 	where kid = (

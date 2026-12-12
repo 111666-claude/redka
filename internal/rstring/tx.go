@@ -10,12 +10,13 @@ import (
 
 // SQL queries for the string repository.
 type queries struct {
-	get     string
-	getMany string
-	set1    string
-	set2    string
-	update1 string
-	update2 string
+	deleteExpiredRow string
+	get              string
+	getMany          string
+	set1             string
+	set2             string
+	update1          string
+	update2          string
 }
 
 // Tx is a string repository transaction.
@@ -191,6 +192,12 @@ func (tx *Tx) get(key string) (core.Value, error) {
 
 // set sets the key value and (optionally) its expiration time.
 func (tx *Tx) set(key string, value any, at time.Time) error {
+	// Remove an expired row first so the new value is inserted as a
+	// fresh entry with its own expiration time, never reviving the old one.
+	if err := tx.purgeExpired(key); err != nil {
+		return err
+	}
+
 	valueb, err := core.ToBytes(value)
 	if err != nil {
 		return err
@@ -217,6 +224,12 @@ func (tx *Tx) set(key string, value any, at time.Time) error {
 // expiration time. If the key does not exist, creates a new key with
 // the specified value and no expiration time.
 func (tx *Tx) update(key string, value any) error {
+	// An expired key is logically gone, so writing to it creates a new
+	// key (without a TTL) instead of resurrecting the stale row.
+	if err := tx.purgeExpired(key); err != nil {
+		return err
+	}
+
 	valueb, err := core.ToBytes(value)
 	if err != nil {
 		return err
@@ -227,6 +240,13 @@ func (tx *Tx) update(key string, value any) error {
 		return tx.dialect.TypedError(err)
 	}
 	_, err = tx.tx.Exec(tx.sql.update2, key, valueb)
+	return err
+}
+
+// purgeExpired physically removes an expired string key and its value.
+// Does nothing for live, non-expiring or non-existing keys.
+func (tx *Tx) purgeExpired(key string) error {
+	_, err := tx.tx.Exec(tx.sql.deleteExpiredRow, key, time.Now().UnixMilli())
 	return err
 }
 

@@ -31,6 +31,7 @@ func init() {
 	postgres.delete = sqlite.delete
 	// postgres.deleteAll = sqlite.deleteAll
 	postgres.deleteAllExpired = sqlite.deleteAllExpired
+	postgres.deleteExpiredRow = sqlite.deleteExpiredRow
 	// postgres.deleteNExpired = sqlite.deleteNExpired
 	postgres.expire = sqlite.expire
 	postgres.get = sqlite.get

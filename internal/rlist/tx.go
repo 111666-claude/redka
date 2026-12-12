@@ -11,22 +11,23 @@ import (
 
 // SQL queries for the list repository.
 type queries struct {
-	delete       string
-	deleteBack   string
-	deleteFront  string
-	get          string
-	insert       string
-	insertAfter  string
-	insertBefore string
-	len          string
-	popBack      string
-	popFront     string
-	push         string
-	pushBack     string
-	pushFront    string
-	lrange       string
-	set          string
-	trim         string
+	deleteExpiredRow string
+	delete           string
+	deleteBack       string
+	deleteFront      string
+	get              string
+	insert           string
+	insertAfter      string
+	insertBefore     string
+	len              string
+	popBack          string
+	popFront         string
+	push             string
+	pushBack         string
+	pushFront        string
+	lrange           string
+	set              string
+	trim             string
 }
 
 // Tx is a list repository transaction.
@@ -346,6 +347,12 @@ func (tx *Tx) pop(key string, query string) (core.Value, error) {
 
 // push inserts an element to the front or back of a list.
 func (tx *Tx) push(key string, elem any, query string) (int, error) {
+	// An expired list must be removed together with its elements before
+	// the new entry is inserted, otherwise stale elements would reappear.
+	if err := tx.purgeExpired(key); err != nil {
+		return 0, err
+	}
+
 	elemb, err := core.ToBytes(elem)
 	if err != nil {
 		return 0, err
@@ -367,6 +374,13 @@ func (tx *Tx) push(key string, elem any, query string) (int, error) {
 	}
 
 	return n, nil
+}
+
+// purgeExpired physically removes an expired list key and its elements.
+// Does nothing for live, non-expiring or non-existing keys.
+func (tx *Tx) purgeExpired(key string) error {
+	_, err := tx.tx.Exec(tx.sql.deleteExpiredRow, key, time.Now().UnixMilli())
+	return err
 }
 
 // getSQL returns the SQL queries for the specified dialect.

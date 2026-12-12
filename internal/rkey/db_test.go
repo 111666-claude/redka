@@ -194,9 +194,15 @@ func TestExpire(t *testing.T) {
 		err = db.Str().Set("name", "bob")
 		be.Err(t, err, nil)
 
+		// The expired entry is physically removed, so the new value
+		// starts a fresh lifecycle: a new key at version 1 with no TTL.
 		key, _ := kkey.Get("name")
-		be.Equal(t, key.Version, 3)
+		be.Equal(t, key.Version, 1)
 		be.Equal(t, key.ETime, (*int64)(nil))
+
+		val, err := db.Str().Get("name")
+		be.Err(t, err, nil)
+		be.Equal(t, val.String(), "bob")
 	})
 }
 

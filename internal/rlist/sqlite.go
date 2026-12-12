@@ -2,6 +2,10 @@ package rlist
 
 // SQLite queries for the list repository.
 var sqlite = queries{
+	deleteExpiredRow: `
+	delete from rkey
+	where key = $1 and etime is not null and etime <= $2`,
+
 	delete: `
 	delete from rlist
 	where kid = (

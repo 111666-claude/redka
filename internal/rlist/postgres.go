@@ -4,6 +4,7 @@ package rlist
 var postgres queries
 
 func init() {
+	postgres.deleteExpiredRow = sqlite.deleteExpiredRow
 	postgres.delete = sqlite.delete
 	postgres.deleteBack = sqlite.deleteBack
 	postgres.deleteFront = sqlite.deleteFront

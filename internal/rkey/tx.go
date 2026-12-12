@@ -18,6 +18,7 @@ type queries struct {
 	delete           string
 	deleteAll        string
 	deleteAllExpired string
+	deleteExpiredRow string
 	deleteNExpired   string
 	expire           string
 	get              string
@@ -57,6 +58,10 @@ func (tx *Tx) Count(keys ...string) (int, error) {
 
 // Delete deletes keys and their values, regardless of the type.
 // Returns the number of deleted keys. Non-existing keys are ignored.
+//
+// Also physically removes expired rows matching the keys, so they cannot
+// leak through other entry points. Expired keys are not counted, since
+// they were already invisible to ordinary reads.
 func (tx *Tx) Delete(keys ...string) (int, error) {
 	now := time.Now().UnixMilli()
 	query, keyArgs := sqlx.ExpandIn(tx.sql.delete, ":keys", keys)
@@ -66,8 +71,17 @@ func (tx *Tx) Delete(keys ...string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	affectedCount, _ := res.RowsAffected()
-	return int(affectedCount), nil
+	count, _ := res.RowsAffected()
+
+	// Remove expired rows for the same keys without counting them.
+	for _, key := range keys {
+		err := tx.purgeExpired(key)
+		if err != nil {
+			return 0, err
+		}
+	}
+
+	return int(count), nil
 }
 
 // DeleteAll deletes all keys and their values, effectively resetting
@@ -198,6 +212,13 @@ func (tx *Tx) Rename(key, newKey string) error {
 		return nil
 	}
 
+	// An expired target key must not block the rename: purge it so the
+	// unique key index does not collide with a dead row.
+	err = tx.purgeExpired(newKey)
+	if err != nil {
+		return err
+	}
+
 	// Make sure the new key does not exist or has the same type.
 	newK, err := tx.Get(newKey)
 	if err != nil && err != core.ErrNotFound {
@@ -239,6 +260,12 @@ func (tx *Tx) RenameNotExists(key, newKey string) (bool, error) {
 	// If the keys are the same, do nothing.
 	if key == newKey {
 		return false, nil
+	}
+
+	// Purge an expired target key so it cannot collide with the rename.
+	err = tx.purgeExpired(newKey)
+	if err != nil {
+		return false, err
 	}
 
 	// Make sure the new key does not exist.
@@ -336,6 +363,16 @@ func (tx *Tx) deleteExpired(n int) (int, error) {
 	}
 	count, _ := res.RowsAffected()
 	return int(count), err
+}
+
+// purgeExpired physically removes the key row once its time-to-live has
+// passed, together with its values (via the on-delete cascade).
+// It is the single lifecycle gate that writes and renames call before
+// touching a key name: expired entries are deleted instead of being
+// upserted back into visibility. Does nothing for live or non-existing keys.
+func (tx *Tx) purgeExpired(key string) error {
+	_, err := tx.tx.Exec(tx.sql.deleteExpiredRow, key, time.Now().UnixMilli())
+	return err
 }
 
 // getSQL returns the SQL queries for the specified dialect.

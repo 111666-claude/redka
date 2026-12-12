@@ -2,6 +2,10 @@ package rstring
 
 // SQLite queries for the string repository.
 var sqlite = queries{
+	deleteExpiredRow: `
+	delete from rkey
+	where key = $1 and etime is not null and etime <= $2`,
+
 	get: `
 	select value
 	from rstring join rkey on kid = rkey.id and type = 1

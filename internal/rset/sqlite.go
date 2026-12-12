@@ -19,6 +19,10 @@ var sqlite = queries{
 	on conflict (kid, elem) do nothing
 	returning 1`,
 
+	deleteExpiredRow: `
+	delete from rkey
+	where key = $1 and etime is not null and etime <= $2`,
+
 	clone: `
 	insert into rset (kid, elem)
 	select $1, elem

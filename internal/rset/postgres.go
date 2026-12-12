@@ -16,6 +16,7 @@ func init() {
 	postgres.add1 = sqlite.add1
 	postgres.add2 = sqlite.add2
 	postgres.clone = sqlite.clone
+	postgres.deleteExpiredRow = sqlite.deleteExpiredRow
 	postgres.delete1 = sqlite.delete1
 	postgres.delete2 = sqlite.delete2
 	postgres.deleteKey1 = sqlite.deleteKey1

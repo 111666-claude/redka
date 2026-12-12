@@ -23,6 +23,10 @@ var sqlite = queries{
 	from rzset join rkey on kid = rkey.id and type = 5
 	where key = ? and (etime is null or etime > ?) and elem in (:elems)`,
 
+	deleteExpiredRow: `
+	delete from rkey
+	where key = $1 and etime is not null and etime <= $2`,
+
 	countScore: `
 	select count(elem)
 	from rzset join rkey on kid = rkey.id and type = 5

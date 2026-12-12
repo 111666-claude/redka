@@ -17,6 +17,7 @@ func init() {
 	postgres.add2 = sqlite.add2
 	postgres.count = sqlite.count
 	postgres.countScore = sqlite.countScore
+	postgres.deleteExpiredRow = sqlite.deleteExpiredRow
 	postgres.delete1 = sqlite.delete1
 	postgres.delete2 = sqlite.delete2
 	postgres.deleteAll1 = sqlite.deleteAll1

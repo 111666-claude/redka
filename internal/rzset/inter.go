@@ -123,8 +123,15 @@ func (c InterCmd) run(tx *Tx) ([]SetItem, error) {
 func (c InterCmd) store(tx *Tx) (int, error) {
 	now := time.Now().UnixMilli()
 
+	// Remove an expired destination key so its stale members do not
+	// collide with the new entry or reappear.
+	err := tx.purgeExpired(c.dest)
+	if err != nil {
+		return 0, err
+	}
+
 	// Delete the destination key if it exists.
-	_, err := tx.tx.Exec(tx.sql.deleteAll1, c.dest, now)
+	_, err = tx.tx.Exec(tx.sql.deleteAll1, c.dest, now)
 	if err != nil {
 		return 0, err
 	}
