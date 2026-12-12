@@ -26,9 +26,11 @@ import (
 	"database/sql"
 	"io"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/nalgeon/redka/internal/core"
+	"github.com/nalgeon/redka/internal/lifecycle"
 	"github.com/nalgeon/redka/internal/rhash"
 	"github.com/nalgeon/redka/internal/rkey"
 	"github.com/nalgeon/redka/internal/rlist"
@@ -58,6 +60,41 @@ var (
 	ErrNotFound  = core.ErrNotFound  // key or element not found
 	ErrValueType = core.ErrValueType // invalid value type
 )
+
+// Lifecycle errors, re-exported for callers of the package.
+var (
+	// ErrClosed is returned when an operation is attempted
+	// after the database started closing or is already closed.
+	ErrClosed = lifecycle.ErrClosed
+	// ErrInFlight is returned when a close grace period expires
+	// while read views are still in progress.
+	ErrInFlight = lifecycle.ErrInFlight
+)
+
+// Lifecycle journal states. A caller can distinguish a fully
+// committed generation, a failed one and one still processing.
+const (
+	StateProcessing = lifecycle.StateProcessing
+	StateCommitted  = lifecycle.StateCommitted
+	StateFailed     = lifecycle.StateFailed
+	StateClosed     = lifecycle.StateClosed
+	StateRecovered  = lifecycle.StateRecovered
+)
+
+// Lifecycle journal kinds.
+const (
+	KindWrite = lifecycle.KindWrite // writable transaction generation
+	KindClose = lifecycle.KindClose // database close event
+)
+
+// LifecycleRecord is a durable entry of the lifecycle journal.
+type LifecycleRecord = lifecycle.Record
+
+// CloseResult reports how a close completed.
+type CloseResult = lifecycle.CloseResult
+
+// LifecycleState is the state of a journal record.
+type LifecycleState = lifecycle.State
 
 // Key represents a key data structure.
 // Each key uniquely identifies a data structure stored in the
@@ -101,16 +138,21 @@ var defaultOptions = Options{
 // DB is safe for concurrent use by multiple goroutines as long as you use
 // a single instance of DB throughout your program.
 type DB struct {
-	sdb      *sqlx.DB
-	act      *sqlx.Transactor[*Tx]
-	hashDB   *rhash.DB
-	keyDB    *rkey.DB
-	listDB   *rlist.DB
-	setDB    *rset.DB
-	stringDB *rstring.DB
-	zsetDB   *rzset.DB
-	bg       *time.Ticker
-	log      *slog.Logger
+	sdb       *sqlx.DB
+	lc        *lifecycle.Manager
+	hashDB    *rhash.DB
+	keyDB     *rkey.DB
+	listDB    *rlist.DB
+	setDB     *rset.DB
+	stringDB  *rstring.DB
+	zsetDB    *rzset.DB
+	bgStop    chan struct{}
+	bgDone    chan struct{}
+	bgOnce    sync.Once
+	closeOnce sync.Once
+	closeErr  error
+	timeout   time.Duration
+	log       *slog.Logger
 }
 
 // Open opens a new or existing database at the given path.
@@ -198,19 +240,24 @@ func OpenReadDB(db *sql.DB, opts *Options) (*DB, error) {
 
 // new creates a new database.
 func new(sdb *sqlx.DB, opts *Options) (*DB, error) {
+	lc, err := lifecycle.New(sdb.Dialect, sdb.RW, sdb.RO, opts.Timeout, opts.readOnly)
+	if err != nil {
+		return nil, err
+	}
 	rdb := &DB{
 		sdb:      sdb,
-		act:      sqlx.NewTransactor(sdb, newTx),
+		lc:       lc,
 		hashDB:   rhash.New(sdb),
 		keyDB:    rkey.New(sdb),
 		listDB:   rlist.New(sdb),
 		setDB:    rset.New(sdb),
 		stringDB: rstring.New(sdb),
 		zsetDB:   rzset.New(sdb),
+		timeout:  opts.Timeout,
 		log:      opts.Logger,
 	}
 	if !opts.readOnly {
-		rdb.bg = rdb.startBgManager()
+		rdb.startBgManager()
 	}
 	return rdb, nil
 }
@@ -268,45 +315,110 @@ func (db *DB) Log() *slog.Logger {
 }
 
 // Update executes a function within a writable transaction.
+// The transaction runs in a durable generation: its journal markers
+// are committed in the same database transaction as the changes, so
+// a committed generation is only ever visible together with its data.
 func (db *DB) Update(f func(tx *Tx) error) error {
-	return db.act.Update(f)
+	ctx, cancel := context.WithTimeout(context.Background(), db.timeout)
+	defer cancel()
+	return db.UpdateContext(ctx, f)
 }
 
 // UpdateContext executes a function within a writable transaction.
 func (db *DB) UpdateContext(ctx context.Context, f func(tx *Tx) error) error {
-	return db.act.UpdateContext(ctx, f)
+	return db.lc.ExecWrite(ctx, func(sqlTx sqlx.Tx) error {
+		return f(newTx(db.sdb.Dialect, sqlTx))
+	})
 }
 
 // View executes a function within a read-only transaction.
+// In-flight views are tracked by the lifecycle manager and get a
+// definite end when the database closes.
 func (db *DB) View(f func(tx *Tx) error) error {
-	return db.act.View(f)
+	ctx, cancel := context.WithTimeout(context.Background(), db.timeout)
+	defer cancel()
+	return db.ViewContext(ctx, f)
 }
 
 // ViewContext executes a function within a read-only transaction.
 func (db *DB) ViewContext(ctx context.Context, f func(tx *Tx) error) error {
-	return db.act.ViewContext(ctx, f)
+	return db.lc.ExecView(ctx, func(sqlTx sqlx.Tx) error {
+		return f(newTx(db.sdb.Dialect, sqlTx))
+	})
+}
+
+// Lifecycle returns the lifecycle manager. Its query methods read
+// the durable journal, so close history and generation states can
+// be verified after a reopen without any in-memory state.
+func (db *DB) Lifecycle() *lifecycle.Manager {
+	return db.lc
+}
+
+// SQL returns the underlying SQL handle. It is intended for tests
+// and administrative tooling that need to inspect the database
+// directly; ordinary callers should use the data structure APIs.
+func (db *DB) SQL() *sqlx.DB {
+	return db.sdb
 }
 
 // Close closes the database.
-// It's safe for concurrent use by multiple goroutines.
+// It's safe for concurrent use by multiple goroutines and safe to
+// call more than once: repeated calls return the result of the first
+// attempt without republishing it.
+//
+// The returned error is nil only when the close completed safely —
+// every in-flight read view finished and the close event was durably
+// persisted. Use [DB.Shutdown] to get the full [CloseResult], including
+// the close generation, its final state and the number of pending views.
 func (db *DB) Close() error {
-	if db.bg != nil {
-		db.bg.Stop()
+	return db.Shutdown(db.timeout).Err
+}
+
+// Shutdown performs a unified close and reports its full result.
+//
+// It stops accepting new operations, waits for in-flight read views
+// and the background cleanup to finish within the grace period (the
+// database timeout when grace is zero), persists a close event in the
+// lifecycle journal and then closes both SQL handles. A failed close
+// is itself durable and still releases the file locks; the next open
+// recovers the stale event instead of republishing old results.
+func (db *DB) Shutdown(grace time.Duration) CloseResult {
+	// Stop the background manager and wait for a cleanup in progress
+	// to finish before journaling the close.
+	if db.bgStop != nil {
+		db.bgOnce.Do(func() { close(db.bgStop) })
+		<-db.bgDone
 	}
-	var allErr error
-	if err := db.sdb.RW.Close(); err != nil {
-		allErr = err
+
+	res := db.lc.Shutdown(grace)
+
+	// Close the SQL handles exactly once; a repeated Shutdown must
+	// keep returning the original result instead of a stale error.
+	db.closeOnce.Do(func() {
+		var closeErr error
+		if err := db.sdb.RW.Close(); err != nil {
+			closeErr = err
+		}
+		if err := db.sdb.RO.Close(); closeErr == nil {
+			closeErr = err
+		}
+		db.closeErr = closeErr
+	})
+	if res.Err == nil {
+		res.Err = db.closeErr
 	}
-	if err := db.sdb.RO.Close(); allErr == nil {
-		allErr = err
+	if db.closeErr != nil {
+		res.Safe = false
 	}
-	return allErr
+	return res
 }
 
 // startBgManager starts the goroutine than runs
 // in the background and deletes expired keys.
 // Triggers every 60 seconds, deletes up all expired keys.
-func (db *DB) startBgManager() *time.Ticker {
+// Closing bgStop ends the loop and bgDone is closed afterwards,
+// so a shutdown can wait for a cleanup in progress to finish.
+func (db *DB) startBgManager() {
 	// TODO: needs further investigation. Deleting all keys may be expensive
 	// and lead to timeouts for concurrent write operations.
 	// Adaptive limits based on the number of changed keys may be a solution.
@@ -317,17 +429,27 @@ func (db *DB) startBgManager() *time.Ticker {
 	const nKeys = 0
 
 	ticker := time.NewTicker(interval)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	db.bgStop = stop
+	db.bgDone = done
 	go func() {
-		for range ticker.C {
-			count, err := db.keyDB.DeleteExpired(nKeys)
-			if err != nil {
-				db.log.Error("bg: delete expired keys", "error", err)
-			} else {
-				db.log.Info("bg: delete expired keys", "count", count)
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				ticker.Stop()
+				return
+			case <-ticker.C:
+				count, err := db.keyDB.DeleteExpired(nKeys)
+				if err != nil {
+					db.log.Error("bg: delete expired keys", "error", err)
+				} else {
+					db.log.Info("bg: delete expired keys", "count", count)
+				}
 			}
 		}
 	}()
-	return ticker
 }
 
 // Tx is a Redis-like database transaction.
