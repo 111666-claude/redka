@@ -157,6 +157,51 @@ from rset
 join rkey on rset.kid = rkey.id and rkey.type = 3
 where rkey.etime is null or rkey.etime > (extract(epoch from now()) * 1000);
 
+-- Snapshot boundaries used by paginated set scans.
+-- A scan materializes the set members at its start into rset_snap_item,
+-- so later pages are unaffected by concurrent additions and deletions.
+-- Snapshots live in the database, which means a cursor can be resumed
+-- from another connection or after reopening the database.
+create table if not exists
+rset_snap (
+    id       serial primary key,
+    key      text not null,
+    pattern  text not null,
+    created  bigint not null,
+    pos      integer not null default 0, -- last position returned to the caller
+    pages    integer not null default 0, -- number of pages read
+    failures integer not null default 0, -- number of failed page reads
+    done     integer not null default 0  -- 1 when the scan has finished
+);
+
+create index if not exists
+rset_snap_created_idx on rset_snap (created);
+
+create table if not exists
+rset_snap_item (
+    id    serial primary key,
+    sid   integer not null references rset_snap(id) on delete cascade,
+    pos   integer not null,
+    elem  bytea not null
+);
+
+create unique index if not exists
+rset_snap_item_pos_idx on rset_snap_item (sid, pos);
+
+-- Snapshots and their frozen members are exposed as views, so the
+-- progress of a paginated scan can be inspected with plain SQL.
+create or replace view
+vset_snap as
+select
+    id, key, pattern,
+    to_timestamp(created/1000) as created,
+    pos, pages, failures, done
+from rset_snap;
+
+create or replace view
+vset_snap_item as
+select sid, pos, elem from rset_snap_item;
+
 -- ┌───────────────┐
 -- │ Hashes        │
 -- └───────────────┘

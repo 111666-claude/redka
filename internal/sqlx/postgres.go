@@ -27,7 +27,7 @@ func openPostgres(rw *sql.DB, ro *sql.DB, opts *Options) (*postgres, error) {
 // newPostgres creates a new Postgres database handle.
 // Like openPostgres, but does not create the database schema.
 func newPostgres(rw *sql.DB, ro *sql.DB, opts *Options) (*postgres, error) {
-	d := &postgres{Dialect: DialectPostgres, RW: rw, RO: ro, Timeout: opts.Timeout}
+	d := &postgres{Dialect: DialectPostgres, RW: rw, RO: ro, Timeout: opts.Timeout, ReadOnly: opts.ReadOnly}
 	d.setNumConns(opts.ReadOnly)
 	return d, nil
 }

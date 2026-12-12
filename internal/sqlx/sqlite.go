@@ -36,7 +36,7 @@ func openSqlite(rw *sql.DB, ro *sql.DB, opts *Options) (*sqlite, error) {
 // newSqlite creates a new SQLite database handle.
 // Like openSqlite, but does not create the database schema.
 func newSqlite(rw *sql.DB, ro *sql.DB, opts *Options) (*sqlite, error) {
-	d := &sqlite{Dialect: DialectSqlite, RW: rw, RO: ro, Timeout: opts.Timeout}
+	d := &sqlite{Dialect: DialectSqlite, RW: rw, RO: ro, Timeout: opts.Timeout, ReadOnly: opts.ReadOnly}
 	d.setNumConns(opts.ReadOnly)
 	err := d.applySettings(opts.Pragma)
 	return d, err

@@ -150,6 +150,62 @@ var sqlite = queries{
 		and rset.rowid > $3 and elem glob $4
 	limit $5`,
 
+	// Snapshot queries. A snapshot freezes the matching members at the
+	// moment the scan starts, so later pages are unaffected by concurrent
+	// additions and deletions. The order is the insertion (rowid) order,
+	// which matches a single stable read of the set.
+	snapCreate: `
+	insert into rset_snap (key, pattern, created) values ($1, $2, $3)
+	returning id`,
+
+	snapCopy: `
+	insert into rset_snap_item (sid, pos, elem)
+	select
+		$1,
+		cast(row_number() over (order by s.rowid) as integer),
+		s.elem
+	from rset s join rkey on s.kid = rkey.id and rkey.type = 3
+	where
+		rkey.key = $2 and (rkey.etime is null or rkey.etime > $3)
+		and s.elem glob $4`,
+
+	snapGet: `
+	select key from rset_snap where id = $1`,
+
+	// pos only moves forward, and only to a position that was actually
+	// served, so a retried or failed page cannot regress the progress.
+	snapAdvance: `
+	update rset_snap
+	set pos = $1, pages = pages + 1
+	where id = $2 and pos < $1`,
+
+	snapDone: `
+	update rset_snap set done = 1 where id = $1`,
+
+	snapFail: `
+	update rset_snap set failures = failures + 1 where id = $1`,
+
+	snapStatus: `
+	select key, pattern, pos, pages, failures, done
+	from rset_snap
+	where key = $1
+	order by id desc
+	limit 1`,
+
+	snapPage: `
+	select pos, elem
+	from rset_snap_item
+	where sid = $1 and pos > $2
+	order by pos
+	limit $3`,
+
+	snapGCItems: `
+	delete from rset_snap_item
+	where sid in (select id from rset_snap where created < $1)`,
+
+	snapGC: `
+	delete from rset_snap where created < $1`,
+
 	union: `
 	select elem
 	from rset join rkey on kid = rkey.id and type = 3

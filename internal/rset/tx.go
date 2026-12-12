@@ -15,26 +15,36 @@ const scanPageSize = 10
 
 // SQL queries for the set repository.
 type queries struct {
-	add1       string
-	add2       string
-	clone      string
-	delete1    string
-	delete2    string
-	deleteKey1 string
-	deleteKey2 string
-	diff       string
-	diffStore  string
-	exists     string
-	inter      string
-	interStore string
-	items      string
-	len        string
-	pop1       string
-	pop2       string
-	random     string
-	scan       string
-	union      string
-	unionStore string
+	add1        string
+	add2        string
+	clone       string
+	delete1     string
+	delete2     string
+	deleteKey1  string
+	deleteKey2  string
+	diff        string
+	diffStore   string
+	exists      string
+	inter       string
+	interStore  string
+	items       string
+	len         string
+	pop1        string
+	pop2        string
+	random      string
+	scan        string
+	snapAdvance string
+	snapCopy    string
+	snapCreate  string
+	snapDone    string
+	snapFail    string
+	snapGC      string
+	snapGCItems string
+	snapGet     string
+	snapPage    string
+	snapStatus  string
+	union       string
+	unionStore  string
 }
 
 // Tx is a set repository transaction.

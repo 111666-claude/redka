@@ -4,7 +4,11 @@ drop view if exists vlist;
 drop view if exists vset;
 drop view if exists vhash;
 drop view if exists vzset;
+drop view if exists vset_snap_item;
+drop view if exists vset_snap;
 
+drop table if exists rset_snap_item;
+drop table if exists rset_snap;
 drop table if exists rstring;
 drop table if exists rlist;
 drop table if exists rset;
